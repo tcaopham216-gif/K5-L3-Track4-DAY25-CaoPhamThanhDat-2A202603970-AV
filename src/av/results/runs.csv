@@ -1,0 +1,8 @@
+time,command,commit,solution_sha,outcome
+2026-12-11T11:04:16+07:00,predict C,01fc80d,83771dfb3a6f,156 ký tự
+2026-12-11T11:04:19+07:00,predict A,01fc80d,83771dfb3a6f,192 ký tự
+2026-12-11T11:04:22+07:00,predict B,01fc80d,83771dfb3a6f,173 ký tự
+2026-12-11T11:06:16+07:00,park,0e31939,c5b8e28dc403,"3/3 đỗ được, lần 1"
+2026-12-11T11:06:47+07:00,sweep-delay,0e31939,c5b8e28dc403,"18/24 hoàn thành, lần 1, 28 s"
+2026-12-11T11:08:23+07:00,tune,0e31939,c5b8e28dc403,"best {'k_lat': 2.5, 'k_soft': 1.0}, lần 1, 93 s"
+2026-12-11T11:08:49+07:00,eval,0e31939,c5b8e28dc403,"trễ 0: 4/4, lần 1, 23 s"
