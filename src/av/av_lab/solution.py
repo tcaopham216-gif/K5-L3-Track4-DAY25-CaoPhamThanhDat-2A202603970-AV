@@ -51,7 +51,14 @@ def bicycle_step(state, steer: float, accel: float, dt: float = 0.05, wheelbase:
         New ``np.array([x, y, yaw, v])``.
     """
     # BEGIN TODO 1
-    raise NotImplementedError("TODO 1 chưa làm")
+    x, y, yaw, v = state
+    beta = math.atan(0.5 * math.tan(steer))
+    return np.array([
+        x + v * math.cos(yaw + beta) * dt,
+        y + v * math.sin(yaw + beta) * dt,
+        yaw + 2 * v / wheelbase * math.sin(beta) * dt,
+        max(0.0, v + accel * dt),
+    ])
     # END TODO 1
 
 
@@ -61,7 +68,7 @@ def turning_radius(steer: float, wheelbase: float = WHEELBASE) -> float:
     Returns ``inf`` for ``steer == 0``; the sign follows the steering (positive = left).
     """
     # BEGIN TODO 1
-    raise NotImplementedError("TODO 1 chưa làm")
+    return math.inf if steer == 0 else wheelbase / math.tan(steer)
     # END TODO 1
 
 
@@ -91,7 +98,44 @@ def astar(blocked, start, goal):
         List of ``(row, col)`` from start to goal (both included), or ``None`` if unreachable.
     """
     # BEGIN TODO 2
-    raise NotImplementedError("TODO 2 chưa làm")
+    grid = np.asarray(blocked, dtype=bool)
+    height, width = grid.shape
+    start, goal = tuple(start), tuple(goal)
+
+    def free(row, col):
+        return 0 <= row < height and 0 <= col < width and not grid[row, col]
+
+    if not (free(*start) and free(*goal)):
+        return None
+    cost = {start: 0.0}
+    parent = {}
+    queue = [(math.dist(start, goal), 0.0, start)]
+    moves = [(dr, dc, math.hypot(dr, dc))
+             for dr in (-1, 0, 1) for dc in (-1, 0, 1) if dr or dc]
+    while queue:
+        _, distance, cell = heapq.heappop(queue)
+        if distance > cost[cell]:
+            continue
+        if cell == goal:
+            path = [cell]
+            while cell != start:
+                cell = parent[cell]
+                path.append(cell)
+            return path[::-1]
+
+        row, col = cell
+        for dr, dc, step in moves:
+            nxt = (row + dr, col + dc)
+            if not free(*nxt):
+                continue
+            if dr and dc and (grid[row, col + dc] or grid[row + dr, col]):
+                continue
+            candidate = distance + step
+            if candidate < cost.get(nxt, math.inf):
+                cost[nxt] = candidate
+                parent[nxt] = cell
+                heapq.heappush(queue, (candidate + math.dist(nxt, goal), candidate, nxt))
+    return None
     # END TODO 2
 
 
@@ -111,7 +155,55 @@ def plan_parking(env, margin_cells: int = 1, margin: float = 0.3, radius: float 
         ``(n, 2)`` array of ``[x, y]`` (m), or ``None``.
     """
     # BEGIN TODO 2
-    raise NotImplementedError("TODO 2 chưa làm")
+    start = np.asarray(env.start[:2], float)
+    goal = np.asarray(env.goal[:2], float)
+    start_cell, goal_cell = env.cell_of(*start), env.cell_of(*goal)
+
+    def clear_pose(x, y, heading):
+        dx, dy = -clearance * math.sin(heading), clearance * math.cos(heading)
+        return all(env.pose_free(x + sign * dx, y + sign * dy, heading)
+                   for sign in (-1, 0, 1))
+
+    def clear_segment(a, b):
+        dx, dy = b - a
+        heading = math.atan2(dy, dx)
+        count = max(1, math.ceil(math.hypot(dx, dy) / 0.25))
+        return all(clear_pose(x, y, heading) for x, y in np.linspace(a, b, count + 1))
+
+    # Preserve the nose-in approach by planning to a point just outside the bay.
+    goal_dir = np.array([math.cos(env.goal[2]), math.sin(env.goal[2])])
+    for depth in (6.0, 5.0, 4.0, 3.0, 0.0):
+        approach = goal - depth * goal_dir
+        approach_cell = env.cell_of(*approach)
+        for padding in range(max(0, margin_cells + 1), -1, -1):
+            grid = inflate(env.grid, padding)
+            grid[start_cell] = grid[approach_cell] = grid[goal_cell] = False
+            cells = astar(grid, start_cell, approach_cell)
+            if not cells or len(cells) < 2:
+                continue
+            points = (np.asarray(cells)[:, ::-1] + 0.5) * env.cell
+            points[0], points[-1] = start, approach
+            for clearance in dict.fromkeys((margin, margin / 2, 0.0)):
+                if depth and not clear_segment(approach, goal):
+                    continue
+                corners = [start]
+                i = 0
+                while i < len(points) - 1:
+                    j = next((j for j in range(len(points) - 1, i, -1)
+                              if clear_segment(points[i], points[j])), None)
+                    if j is None:
+                        break
+                    corners.append(points[j])
+                    i = j
+                if i != len(points) - 1:
+                    continue
+                if depth:
+                    corners.append(goal)
+                path = resample(fillet(corners, radius, clear_pose), spacing)
+                check = env.check_path(path)
+                if check["valid"] and check["curvature_ok"]:
+                    return path
+    return None
     # END TODO 2
 
 
@@ -181,7 +273,21 @@ def quintic_lane_change(road, s0: float, d0: float, d_dot0: float, d1: float, v:
         dict ``t, s, d, xy (n, 2), jerk_cost`` (``sum(d'''(t)^2) * dt``) and ``coeffs`` (6,), lowest order first.
     """
     # BEGIN TODO 3
-    raise NotImplementedError("TODO 3 chưa làm")
+    if T <= 0 or dt <= 0:
+        raise ValueError("T and dt must be positive")
+    shift = d1 - d0
+    coeffs = np.array([d0, d_dot0, 0.0,
+                       (10 * shift - 6 * d_dot0 * T) / T**3,
+                       (-15 * shift + 8 * d_dot0 * T) / T**4,
+                       (6 * shift - 3 * d_dot0 * T) / T**5])
+    t = np.arange(0.0, T, dt)
+    t = np.append(t[t < T - 1e-12], T)
+    s = s0 + v * t
+    d = np.polynomial.polynomial.polyval(t, coeffs)
+    jerk = np.polynomial.polynomial.polyval(t, np.polynomial.polynomial.polyder(coeffs, 3))
+    x, y, _ = road.to_xy(s, d)
+    return {"t": t, "s": s, "d": d, "xy": np.column_stack((x, y)),
+            "jerk_cost": float(jerk @ jerk * dt), "coeffs": coeffs}
     # END TODO 3
 
 
@@ -192,7 +298,9 @@ def min_duration(D: float, a_lat_max: float = 2.0, j_lat_max: float = 4.0) -> fl
     ``60 * D / T^3`` (derive them: maxima of ``d''`` and ``d'''``).
     """
     # BEGIN TODO 3
-    raise NotImplementedError("TODO 3 chưa làm")
+    distance = abs(D)
+    return max(math.sqrt(10 * distance / (math.sqrt(3) * a_lat_max)),
+               (60 * distance / j_lat_max) ** (1 / 3))
     # END TODO 3
 
 
@@ -208,7 +316,11 @@ def pid_step(state, err: float, dt: float, kp: float, ki: float = 0.0, kd: float
         ``(u, (integral, err))``.
     """
     # BEGIN TODO 4
-    raise NotImplementedError("TODO 4 chưa làm")
+    integral, previous = state
+    integral = max(-i_limit, min(i_limit, integral + err * dt))
+    derivative = 0.0 if previous is None else (err - previous) / dt
+    command = kp * err + ki * integral + kd * derivative
+    return max(-limit, min(limit, command)), (integral, err)
     # END TODO 4
 
 
@@ -219,7 +331,13 @@ def pure_pursuit(pose, target, wheelbase: float = WHEELBASE) -> float:
     With ``(lx, ly)`` the target in the car frame and ``l^2 = lx^2 + ly^2``: ``atan2(2 L ly, l^2)`` (0 if ``l^2 < 1e-6``).
     """
     # BEGIN TODO 5
-    raise NotImplementedError("TODO 5 chưa làm")
+    x, y, yaw = pose
+    dx, dy = target[0] - x, target[1] - y
+    length_squared = dx * dx + dy * dy
+    if length_squared < 1e-6:
+        return 0.0
+    lateral = dy * math.cos(yaw) - dx * math.sin(yaw)
+    return math.atan2(2 * wheelbase * lateral, length_squared)
     # END TODO 5
 
 
@@ -230,7 +348,15 @@ def stanley(pose, v: float, path_xy, path_yaw, k: float = 1.2, k_soft: float = 1
     return ``wrap(path_yaw[p] - yaw) + atan2(-k e, v + k_soft)``.
     """
     # BEGIN TODO 5
-    raise NotImplementedError("TODO 5 chưa làm")
+    x, y, yaw = pose
+    front = np.array([x + wheelbase / 2 * math.cos(yaw),
+                      y + wheelbase / 2 * math.sin(yaw)])
+    offsets = front - np.asarray(path_xy)
+    nearest = int(np.argmin(np.sum(offsets**2, axis=1)))
+    heading = path_yaw[nearest]
+    dx, dy = offsets[nearest]
+    error = -dx * math.sin(heading) + dy * math.cos(heading)
+    return _wrap(heading - yaw) + math.atan2(-k * error, v + k_soft)
     # END TODO 5
 
 
@@ -262,7 +388,25 @@ class LaneKeeper:
 
     def __call__(self, obs):
         # BEGIN TODO 6
-        raise NotImplementedError("TODO 6 chưa làm")
+        x, y, yaw, v = obs["ego"][:4]
+        s, d, _ = obs["frenet"]
+        if self.lane_d is None:
+            self.lane_d = float(self.road.lane_d(self.road.lane_index(d)))
+        if self.law == "pure_pursuit":
+            lookahead = max(self.ld_min, self.ld_gain * v)
+            # Pure pursuit uses rear-axle geometry.
+            rear = (x - WHEELBASE / 2 * math.cos(yaw), y - WHEELBASE / 2 * math.sin(yaw), yaw)
+            steer = pure_pursuit(rear, self.road.to_xy(s + lookahead, self.lane_d)[:2])
+        else:
+            samples = s + np.linspace(-1.0, 5.0, 25)
+            px, py, headings = self.road.to_xy(samples, self.lane_d)
+            steer = stanley((x, y, yaw), v, np.column_stack((px, py)), headings, k=self.k)
+            if self.ff:
+                steer += math.atan(WHEELBASE * self.road.curvature_at(s + WHEELBASE / 2))
+        target = curve_speed(self.road, s, self.v_set)
+        accel, self.pid = pid_step(self.pid, target - v, 0.05, self.kp_v, self.ki_v,
+                                   limit=2.0, i_limit=5.0)
+        return float(np.clip(steer, -MAX_STEER, MAX_STEER)), accel
         # END TODO 6
 
 
@@ -288,18 +432,71 @@ class Controller(DriverScaffold):
     def _d_ref(self, t, lane_d):
         """Lateral reference (m) at time ``t``: the running quintic, else the target lane centre (no side effects)."""
         # BEGIN TODO 7
-        raise NotImplementedError("TODO 7 chưa làm")
+        if self.plan is None:
+            return lane_d
+        elapsed = np.clip(t - self.plan["start"], 0.0, self.plan["t"][-1])
+        return np.polynomial.polynomial.polyval(elapsed, self.plan["coeffs"])
         # END TODO 7
 
     def _decide(self, obs, s, d, v, acts):
         """Pick the target lane; start a quintic plan when it changes."""
         # BEGIN TODO 7
-        raise NotImplementedError("TODO 7 chưa làm")
+        t = obs["t"]
+        if self.target is None:
+            self.target = int(self.road.lane_index(d))
+        if self.plan is not None:
+            if t - self.plan["start"] < self.plan["t"][-1]:
+                return
+            self.plan = None
+            self.cooldown = t + 1.0
+        if t < self.cooldown:
+            return
+
+        lane = self.target
+        current = float(self.road.lane_d(lane))
+        blocked = self.blocked_ahead(current, s, v, acts)
+        for candidate in (lane - 1, lane + 1):
+            if candidate > lane and not blocked:
+                break
+            if not self.lane_is_safe(candidate, s, d, v, acts):
+                continue
+            target = float(self.road.lane_d(candidate))
+            lead = self.lead_gap(target, s, acts)
+            if lead and lead[0] < 8 + 1.6 * v + 3 * max(v - lead[1], 0.0):
+                continue
+            lateral_speed = v * math.sin(obs["frenet"][2])
+            duration = max(self.t_lc, min_duration(target - d))
+            self.plan = quintic_lane_change(self.road, s, d, lateral_speed, target, v, duration)
+            self.plan.update(start=t, source=current)
+            self.target = candidate
+            return
         # END TODO 7
 
     def __call__(self, obs):
         # BEGIN TODO 7
-        raise NotImplementedError("TODO 7 chưa làm")
+        x, y, yaw, v = obs["ego"][:4]
+        s, d, _ = obs["frenet"]
+        t = obs["t"]
+        acts = self.perceive(obs)
+        self._decide(obs, s, d, v, acts)
+        lane_d = float(self.road.lane_d(self.target))
+        offsets = np.linspace(-3.0, 7.0, 41)
+        stations = s + offsets
+        offsets_d = self._d_ref(t + offsets / max(v, 2.0), lane_d)
+        px, py, _ = self.road.to_xy(stations, offsets_d)
+        headings = np.unwrap(np.arctan2(np.gradient(py), np.gradient(px)))
+        curvature = np.gradient(headings) / np.maximum(np.hypot(np.gradient(px), np.gradient(py)), 1e-6)
+        kappa = float(np.interp(WHEELBASE / 2, offsets, curvature))
+        steer = stanley((x, y, yaw), v, np.column_stack((px, py)), headings, k=self.k_lat, k_soft=self.k_soft)
+        steer += math.atan(WHEELBASE * kappa)
+
+        lanes = [lane_d]
+        if self.plan is not None and abs(d - self.plan["source"]) < 2.6:
+            lanes.append(self.plan["source"])
+        self.accel = self.speed_command(s, d, v, lanes, acts, self.accel)
+        return float(np.clip(steer, -MAX_STEER, MAX_STEER)), self.accel, {
+            "target_lane": self.target, "d_ref": float(self._d_ref(t, lane_d)),
+        }
         # END TODO 7
 
 
